@@ -21,9 +21,10 @@
           </v-col>
         </v-row>
 
-        <Listen :data="srv" :inTags="inTags" />
+        <Listen :data="srv" :inTags="inTags" v-if="srv.type !== srvTypes.FRP" />
         <Derp v-if="srv.type == srvTypes.DERP" :data="srv" :inTags="inTags" :tsTags="tsTags" />
         <SSMapi v-if="srv.type == srvTypes.SSMAPI" :data="srv" :ssTags="ssTags" />
+        <FRP v-if="srv.type == srvTypes.FRP" :data="srv" />
         <InTLS v-if="HasTls.includes(srv.type)"  :inbound="srv" :tlsConfigs="tlsConfigs" :tls_id="srv.tls_id" />
       </v-card-text>
       <v-card-actions>
@@ -55,6 +56,7 @@ import Listen from '@/components/Listen.vue'
 import Derp from '@/components/services/Derp.vue'
 import InTLS from '@/components/tls/InTLS.vue'
 import SSMapi from '@/components/services/SSMAPI.vue'
+import FRP from '@/components/services/FRP.vue'
 import Data from '@/store/modules/data'
 export default {
   props: ['visible', 'data', 'id', 'inTags', 'tsTags', 'ssTags', 'tlsConfigs'],
@@ -91,7 +93,15 @@ export default {
       // Tag change only in add service
       const tag = this.$props.id > 0 ? this.srv.tag : this.srv.type + "-" + RandomUtil.randomSeq(3)
       // Use previous data
-      const prevConfig = { id: this.srv.id, tag: tag, listen: this.srv.listen, listen_port: this.srv.listen_port }
+      const prevConfig: any = { id: this.srv.id, tag: tag }
+
+      // Include listen fields only for non-FRP services
+      // Use optional chaining to safely access fields that may not exist on FRP
+      if (this.srv.type !== SrvTypes.FRP) {
+        prevConfig.listen = (this.srv as any).listen || '::'
+        prevConfig.listen_port = (this.srv as any).listen_port || RandomUtil.randomIntRange(10000, 60000)
+      }
+
       this.srv = createSrv(this.srv.type, prevConfig)
     },
     closeModal() {
@@ -107,8 +117,17 @@ export default {
 
       // save data
       this.loading = true
-      const success = await Data().save("services", this.$props.id == 0 ? "new" : "edit", this.srv)
-      if (success) this.closeModal()
+
+      // FRP类型使用专用API
+      if (this.srv.type === SrvTypes.FRP) {
+        const success = await Data().saveFrpServer(this.$props.id == 0 ? "new" : "edit", this.srv)
+        if (success) this.closeModal()
+      } else {
+        // 其他服务类型使用通用保存
+        const success = await Data().save("services", this.$props.id == 0 ? "new" : "edit", this.srv)
+        if (success) this.closeModal()
+      }
+
       this.loading = false
     },
   },
@@ -119,6 +138,6 @@ export default {
       }
     },
   },
-  components: { Listen, InTLS, Derp, SSMapi },
+  components: { Listen, InTLS, Derp, SSMapi, FRP },
 }
 </script>

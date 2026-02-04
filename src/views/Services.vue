@@ -1,5 +1,5 @@
 <template>
-  <ServiceVue 
+  <ServiceVue
     v-model="modal.visible"
     :visible="modal.visible"
     :id="modal.id"
@@ -17,7 +17,15 @@
   </v-row>
   <v-row>
     <v-col cols="12" sm="4" md="3" lg="2" v-for="(item, index) in <any[]>services" :key="item.tag">
-      <v-card rounded="xl" elevation="5" min-width="200" :title="item.tag">
+      <!-- FRP服务使用专用卡片 -->
+      <FRPCard
+        v-if="item.type === 'frp'"
+        :service="item"
+        @edit="showModal"
+        @delete="handleFRPDelete"
+      />
+      <!-- 其他服务使用通用卡片 -->
+      <v-card v-else rounded="xl" elevation="5" min-width="200" :title="item.tag">
         <v-card-subtitle style="margin-top: -20px;">
           <v-row>
             <v-col>{{ item.type }}</v-col>
@@ -68,7 +76,7 @@
             </v-card>
           </v-overlay>
         </v-card-actions>
-      </v-card>      
+      </v-card>
     </v-col>
   </v-row>
 </template>
@@ -78,6 +86,7 @@ import Data from '@/store/modules/data'
 import { Srv } from '@/types/services'
 import { computed, ref } from 'vue'
 import ServiceVue from '@/layouts/modals/Service.vue'
+import FRPCard from '@/components/services/FRPCard.vue'
 
 const services = computed((): Srv[] => {
   return <Srv[]> Data().services
@@ -119,6 +128,13 @@ const showModal = (id: number) => {
 
 const closeModal = () => {
   modal.value.visible = false
+}
+
+const handleFRPDelete = (id: number) => {
+  const index = services.value.findIndex(i => i.id == id)
+  if (index !== -1) {
+    delOverlay.value[index] = true
+  }
 }
 
 const delSrv = async (id: number) => {
