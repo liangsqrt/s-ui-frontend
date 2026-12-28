@@ -2,6 +2,9 @@ import { iMultiplex } from "./multiplex"
 import { iTls } from "./tls"
 import { Dial } from "./dial"
 import { Transport } from "./transport"
+import RandomUtil from "@/plugins/randomUtil"
+import { QuicFields } from './httpClient'
+import type { Hysteria2Realm } from './outbounds'
 
 export const InTypes = {
   Direct: 'direct',
@@ -9,6 +12,7 @@ export const InTypes = {
   SOCKS: 'socks',
   HTTP: 'http',
   Shadowsocks: 'shadowsocks',
+  Snell: 'snell',
   VMess: 'vmess',
   Trojan: 'trojan',
   Naive: 'naive',
@@ -21,6 +25,7 @@ export const InTypes = {
   Tun: 'tun',
   Redirect: 'redirect',
   TProxy: 'tproxy',
+  Cloudflared: 'cloudflared',
 }
 
 type InType = typeof InTypes[keyof typeof InTypes]
@@ -42,15 +47,21 @@ export interface Listen {
   udp_fragment?: boolean
   udp_timeout?: string
   detour?: string
+  disable_tcp_keep_alive?: boolean
+  tcp_keep_alive?: string
+  tcp_keep_alive_interval?: string
 }
 
 interface InboundBasics extends Listen {
   id: number
   type: InType
   tag: string
+  // Absent means enabled; a disabled inbound is kept but not run
+  enable?: boolean
   tls_id: number
   addrs?: Addr[]
-  out_json?: any
+  // The outbound block a client link is built from, shaped by protocol.
+  out_json?: Record<string, unknown>
 }
 
 interface ShadowTLSHandShake extends Dial {
@@ -63,9 +74,9 @@ export interface Direct extends InboundBasics {
   override_address?: string
   override_port?: number
 }
-export interface Mixed extends InboundBasics {}
-export interface SOCKS extends InboundBasics {}
-export interface HTTP extends InboundBasics {}
+export type Mixed = InboundBasics
+export type SOCKS = InboundBasics
+export type HTTP = InboundBasics
 export interface Shadowsocks extends InboundBasics {
   method: string
   password: string
@@ -89,15 +100,15 @@ export interface Trojan extends InboundBasics {
 }
 export interface Naive extends InboundBasics {
   tls: iTls,
+  quic_congestion_control?: "" | "bbr" | "bbr2" | "cubic" | "reno"
 }
-export interface Hysteria extends InboundBasics {
+// The QUIC fields replace hysteria's own recv_window_conn, recv_window_client,
+// max_conn_client and disable_mtu_discovery, which sing-box still reads but has
+// deprecated.
+export interface Hysteria extends InboundBasics, QuicFields {
   up_mbps: number
   down_mbps: number
   obfs?: string
-  recv_window_conn?: number
-  recv_window_client?: number
-  max_conn_client?: number
-  disable_mtu_discovery?: boolean
 }
 export interface ShadowTLS extends InboundBasics {
   version: 1|2|3
@@ -119,19 +130,23 @@ export interface AnyTls extends InboundBasics {
   padding_scheme: string[]
   tls: iTls
 }
-export interface TUIC extends InboundBasics {
+export interface TUIC extends InboundBasics, QuicFields {
   congestion_control: ""|"cubic"|"new_reno"|"bbr"
   auth_timeout?: string
   zero_rtt_handshake?: boolean
   heartbeat?: string
 }
-export interface Hysteria2 extends InboundBasics {
+// The packet sizes apply to gecko only; left out, sing-box uses 512 and 1200
+export interface Hysteria2Obfs {
+  type?: "salamander" | "gecko"
+  password: string
+  min_packet_size?: number
+  max_packet_size?: number
+}
+export interface Hysteria2 extends InboundBasics, QuicFields {
   up_mbps?: number
   down_mbps?: number
-  obfs?: {
-    type?: "salamander"
-    password: string
-  }
+  obfs?: Hysteria2Obfs
   ignore_client_bandwidth?: boolean
   masquerade?: string | {
     type: string
@@ -143,23 +158,24 @@ export interface Hysteria2 extends InboundBasics {
     content?: string
   }
   brutal_debug?: boolean
+  realm?: Hysteria2Realm
 }
 export interface Tun extends InboundBasics {
   interface_name?: string
   address?: string[]
   mtu?: number
-  endpoint_independent_nat?: boolean
   udp_timeout?: string
   stack?: string
+  endpoint_independent_nat?: boolean
   auto_route?: boolean
   strict_route?: boolean
-  // iproute2_table_index?: number
-  // iproute2_rule_index?: number
   auto_redirect?: boolean
+  exclude_mptcp?: boolean
+  auto_redirect_iproute2_fallback_rule_index?: number
   // auto_redirect_input_mark?: string
   // auto_redirect_output_mark?: string
-  // route_address?: string[]
-  // route_exclude_address?: string[]
+  route_address?: string[]
+  route_exclude_address?: string[]
   // include_interface?: string[]
   // exclude_interface?: string[]
   // include_uid?: string[]
@@ -170,7 +186,29 @@ export interface Tun extends InboundBasics {
   // include_package?: string[]
   // exclude_package?: string[]
 }
-export interface Redirect extends InboundBasics {}
+export interface SnellUser {
+  name?: string
+  userkey: string
+}
+// Snell picks its extra options from the version: v5 carries obfs, v6 a mode.
+export interface Snell extends InboundBasics {
+  version: 5 | 6
+  psk: string
+  users?: SnellUser[]
+  obfs_mode?: 'none' | 'http' | 'tls'
+  mode?: 'default' | 'unshaped' | 'unsafe-raw'
+}
+export interface Cloudflared extends InboundBasics {
+  token: string
+  ha_connections?: number
+  protocol?: 'auto' | 'quic' | 'http2' | 'h2mux'
+  post_quantum?: boolean
+  edge_ip_version?: 0 | 4 | 6
+  datagram_version?: 'v2' | 'v3'
+  grace_period?: string
+  region?: string
+}
+export type Redirect = InboundBasics
 export interface TProxy extends InboundBasics {
   network?: "udp" | "tcp"
 }
@@ -182,6 +220,7 @@ type InterfaceMap = {
   socks: SOCKS
   http: SOCKS
   shadowsocks: Shadowsocks
+  snell: Snell
   vmess: VMess
   trojan: Trojan
   naive: Naive
@@ -194,6 +233,7 @@ type InterfaceMap = {
   tun: Tun
   redirect: Redirect
   tproxy: TProxy
+  cloudflared: Cloudflared
 }
 
 // Create union type from InterfaceMap
@@ -205,32 +245,70 @@ const defaultValues: Record<InType, Inbound> = {
   mixed: <Mixed>{ type: InTypes.Mixed },
   socks: <SOCKS>{ type: InTypes.SOCKS },
   http: <HTTP>{ type: InTypes.HTTP, tls_id: 0 },
-  shadowsocks: <Shadowsocks>{ type: InTypes.Shadowsocks, method: 'none', multiplex: {} },
-  vmess: <VMess>{ type: InTypes.VMess, tls_id: 0, multiplex: {}, transport: {} },
-  trojan: <Trojan>{ type: InTypes.Trojan, tls_id: 0, multiplex: {}, transport: {} },
+  shadowsocks: <Shadowsocks>{ type: InTypes.Shadowsocks, method: 'none' },
+  snell: <Snell>{ type: InTypes.Snell, version: 6 },
+  vmess: <VMess>{ type: InTypes.VMess, tls_id: 0, transport: {} },
+  trojan: <Trojan>{ type: InTypes.Trojan, tls_id: 0, transport: {} },
   naive: <Naive>{ type: InTypes.Naive, tls_id: 0 },
   hysteria: <Hysteria>{ type: InTypes.Hysteria, up_mbps: 100, down_mbps: 100, tls_id: 0 },
-  shadowtls: <ShadowTLS>{ type: InTypes.ShadowTLS, version: 3, handshake: {}, handshake_for_server_name: {} },
+  shadowtls: <ShadowTLS>{ type: InTypes.ShadowTLS, version: 3, handshake: { server_port: 443 }, handshake_for_server_name: {} },
   tuic: <TUIC>{ type: InTypes.TUIC, congestion_control: "cubic", tls_id: 0 },
   hysteria2: <Hysteria2>{ type: InTypes.Hysteria2, tls_id: 0 },
-  vless: <VLESS>{ type: InTypes.VLESS, tls_id: 0, multiplex: {}, transport: {} },
-  anytls: <AnyTls>{ type: InTypes.AnyTls, tls_id: 0, padding_scheme: [
-    "stop=8",
-    "0=30-30",
-    "1=100-400",
-    "2=400-500,c,500-1000,c,500-1000,c,500-1000,c,500-1000",
-    "3=9-9,500-1000",
-    "4=500-1000",
-    "5=500-1000",
-    "6=500-1000",
-    "7=500-1000"
-  ]},
-  tun: <Tun>{ type: InTypes.Tun, mtu: 9000, stack: 'system', udp_timeout: '5m', auto_route: false },
+  vless: <VLESS>{ type: InTypes.VLESS, tls_id: 0, transport: {} },
+  // No padding_scheme: empty means the core default, which follows the library.
+  anytls: <AnyTls>{ type: InTypes.AnyTls, tls_id: 0 },
+  tun: <Tun>{ type: InTypes.Tun, mtu: 9000, stack: 'system' },
   redirect: <Redirect>{ type: InTypes.Redirect },
   tproxy: <TProxy>{ type: InTypes.TProxy },
+  cloudflared: <Cloudflared>{ type: InTypes.Cloudflared, token: '' },
+}
+
+// Secrets sing-box requires on the inbound itself (as opposed to per-client
+// credentials, which the client system fills in). They are generated whenever
+// an inbound of that type is created so switching protocol never leaves an
+// inbound that cannot start.
+function generateSecrets(inbound: { type: InType, psk?: string, version?: number, password?: string }) {
+  switch (inbound.type) {
+    case InTypes.Snell:
+      // sing-box requires a psk of 12-255 bytes.
+      if (!inbound.psk) inbound.psk = RandomUtil.randomSeq(32)
+      break
+    case InTypes.ShadowTLS:
+      // Only v2 carries an inbound-level password; v3 uses users.
+      if (inbound.version === 2 && !inbound.password) inbound.password = RandomUtil.randomSeq(16)
+      break
+  }
 }
 
 export function createInbound<T extends Inbound>(type: InType,json?: Partial<T>): Inbound {
-  const defaultObject: Inbound = { ...defaultValues[type] ?? {}, ...(json ?? {}) }
+  // structuredClone, not a spread: the defaults table is module state, and a
+  // spread copies only the top level, so every instance would share the nested
+  // objects and arrays inside it. Editing one form then leaked into the table
+  // and into every object created afterwards.
+  const defaultObject: Inbound = { ...structuredClone(defaultValues[type] ?? {}), ...(json ?? {}) }
+  generateSecrets(defaultObject)
   return defaultObject
+}
+
+// A clone is a new inbound on a new port. Client links are built from addrs, so
+// an entry that still pointed at the source's listen port would send clients to
+// the original inbound. Entries on another port (a CDN on 443, say) were set up
+// that way on purpose and are kept.
+export function cloneInbound(source: Inbound, tag: string, listenPort: number): Inbound {
+  const copy = createInbound(source.type, {
+    ...source,
+    id: 0,
+    tag,
+    listen_port: listenPort,
+    // An inbound's clients live on the client rows, so the copy starts with
+    // none. With no users a mixed, socks or http inbound lets everybody in,
+    // and shadowsocks and snell accept the copied key alone. Keep the clone
+    // switched off until the operator has assigned clients and turns it on.
+    enable: false,
+  })
+  if (copy.addrs) {
+    copy.addrs = copy.addrs.map(addr =>
+      addr.server_port === source.listen_port ? { ...addr, server_port: listenPort } : addr)
+  }
+  return copy
 }

@@ -2,6 +2,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Login from '@/views/Login.vue'
 import Data from '@/store/modules/data'
+import { isAuthenticated } from '@/plugins/auth'
 
 const routes = [
   {
@@ -79,36 +80,34 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory((window as any).BASE_URL),
+  history: createWebHistory((window as Window & { BASE_URL?: string }).BASE_URL),
   routes,
 })
 
-const DEFAULT_TITLE = 'S-UI'
-let intervalId:any
+let intervalId: ReturnType<typeof setInterval> | undefined
 
 // Navigation guard to check authentication state
-router.beforeEach((to, from, next) => {
-  // Check the session cookie
-  const sessionCookie = document.cookie.split(';').find(cookie => cookie.trim().startsWith('s-ui='))
-  const isAuthenticated = !!sessionCookie
+router.beforeEach((to) => {
+  // The session cookie is HttpOnly, so this is a flag the panel keeps itself.
+  const authenticated = isAuthenticated()
 
   // If the route requires authentication and the user is not authenticated, redirect to /login
-  if (to.meta.requiresAuth && !isAuthenticated) {
-    next('/login')
-  } else if (to.path === '/login' && isAuthenticated) {
-    // If already authenticated and visiting /route, redirect to '/'
-    next('/')
+  if (to.meta.requiresAuth && !authenticated) {
+    return '/login'
+  }
+  if (to.path === '/login' && authenticated) {
+    // If already authenticated and visiting /login, redirect to '/'
+    return '/'
+  }
+
+  // Load default data
+  if (to.path !== '/login') {
+    loadDataInterval()
   } else {
-    // Load default data
-    if(to.path != '/login'){
-      loadDataInterval()
-    } else {
-      if (intervalId) {
-        clearInterval(intervalId)
-        intervalId = undefined
-      }
+    if (intervalId) {
+      clearInterval(intervalId)
+      intervalId = undefined
     }
-    next()
   }
 })
 

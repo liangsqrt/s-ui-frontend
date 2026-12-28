@@ -1,33 +1,167 @@
 <template>
-  <v-dialog transition="dialog-bottom-transition" width="800">
-    <v-card class="rounded-lg" :loading="loading">
+  <v-dialog
+    transition="dialog-bottom-transition"
+    width="800"
+  >
+    <v-card
+      class="rounded-lg"
+      :loading="loading"
+    >
       <v-card-title>
         <v-row>
           <v-col cols="auto">
             {{ $t('stats.graphTitle') }}
           </v-col>
-          <v-spacer></v-spacer>
-          <v-col cols="auto"><v-icon icon="mdi-close" @click="$emit('close')"></v-icon></v-col>
+          <v-spacer />
+          <v-col
+            cols="auto"
+            class="d-flex align-center ga-3"
+          >
+            <v-switch
+              v-model="autoRefresh"
+              color="primary"
+              density="compact"
+              hide-details
+              style="flex: none"
+              :label="$t('stats.autoRefresh')"
+            />
+            <v-icon
+              :aria-label="$t('actions.update')"
+              icon="mdi-refresh"
+              :class="{ 'mdi-spin': loading }"
+              @click="loadData"
+            >
+              <v-tooltip
+                activator="parent"
+                location="top"
+              >
+                {{ $t('actions.update') }}
+              </v-tooltip>
+            </v-icon>
+            <v-icon
+              :aria-label="$t('actions.close')"
+              icon="mdi-close"
+              @click="$emit('close')"
+            />
+          </v-col>
         </v-row>
       </v-card-title>
-      <v-divider></v-divider>
-      <v-card-text style="padding: 0 16px;">
-        <div style="text-align: center; margin: 5px;">
-          {{ $t('objects.' + resource) + " : " + tag }}
-        </div>
-        <v-radio-group v-model="limit" @change="loadData" density="compact" :loading="loading" inline hide-details>
-          <v-radio v-for="p in periods" :label="p.title" :value="p.value"></v-radio>
-        </v-radio-group>
-          <v-container id="container" style="height:40vh;">
-            <v-skeleton-loader
-            class="mx-auto border"
-            width="95%"
-            type="image"
+      <v-card-subtitle style="margin-top: -20px">
+        {{ $t('objects.' + resource) + " : " + tag }}
+      </v-card-subtitle>
+      <v-card-text
+        class="text-center"
+        style="padding: 0"
+      >
+        <v-btn-toggle
+          v-model="limit"
+          density="compact"
+          color="primary"
+          :loading="loading"
+          border
+          mandatory
+          group
+          inline
+          hide-details
+          @update:model-value="selectPreset"
+        >
+          <v-btn
+            v-for="p in periods"
+            :key="p.value"
+            :value="p.value"
+          >
+            {{ p.title }}
+          </v-btn>
+          <v-btn :value="0">
+            <v-icon icon="mdi-calendar-range" />
+          </v-btn>
+        </v-btn-toggle>
+        <v-row
+          v-if="limit === 0"
+          dense
+          align="center"
+          justify="center"
+          class="mt-2 mb-1 px-2"
+        >
+          <v-col
+            cols="12"
+            sm="5"
+          >
+            <DatePick
+              :expiry="rangeStart"
+              :label="$t('stats.from')"
+              input-id="statsFrom"
+              @submit="setRangeStart"
+            />
+          </v-col>
+          <v-col
+            cols="12"
+            sm="5"
+          >
+            <DatePick
+              :expiry="rangeEnd"
+              :label="$t('stats.to')"
+              input-id="statsTo"
+              @submit="setRangeEnd"
+            />
+          </v-col>
+        </v-row>
+        <v-row
+          v-if="loaded && !loading"
+          dense
+          justify="center"
+          class="mt-1"
+        >
+          <v-col cols="auto">
+            <v-chip
+              size="small"
+              color="warning"
+              label
+            >
+              {{ $t('stats.upload') }}: {{ fmt(totalUp) }}
+            </v-chip>
+          </v-col>
+          <v-col cols="auto">
+            <v-chip
+              size="small"
+              color="success"
+              label
+            >
+              {{ $t('stats.download') }}: {{ fmt(totalDown) }}
+            </v-chip>
+          </v-col>
+          <v-col cols="auto">
+            <v-chip
+              size="small"
+              color="primary"
+              label
+            >
+              {{ $t('main.stats.totalUsage') }}: {{ fmt(totalUp + totalDown) }}
+            </v-chip>
+          </v-col>
+        </v-row>
+        <v-container
+          id="container"
+          style="height: 400px;"
+        >
+          <v-skeleton-loader
             v-if="loading"
-          ></v-skeleton-loader>
+            class="mx-auto border"
+            type="image"
+          />
           <template v-else>
-            <v-alert :text="$t('noData')" type="warning" variant="outlined" v-if="alert"></v-alert>
-            <Line v-if="loaded" :data="usage" :options="<any>options" />
+            <v-alert
+              v-if="alert"
+              :text="$t('noData')"
+              type="warning"
+              variant="outlined"
+            />
+            <LineChart
+              v-if="loaded"
+              :key="theme.global.name"
+              :data="usage"
+              :options="<any>options"
+            />
           </template>
         </v-container>
       </v-card-text>
@@ -50,8 +184,11 @@ import {
   Legend,
   Filler,
 } from 'chart.js'
+import type { ChartData } from 'chart.js'
 import { ref } from 'vue'
+import { useTheme } from 'vuetify'
 import { Line } from 'vue-chartjs'
+import DatePick from '@/components/DateTime.vue'
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -63,18 +200,51 @@ ChartJS.register(
   Filler
 )
 ChartJS.defaults.font.family = 'Vazirmatn'
+
+// api/stats answers with the window it covers and a sparse map of bucket index
+// to [upload, download]; buckets with no traffic are simply absent.
+interface StatsResponse {
+  stats: Record<string, [number, number]>
+  startTime: number
+  bucketSpan: number
+  numBuckets?: number
+}
+
+// The query api/stats takes: the resource to chart, plus either a preset span
+// or an explicit range.
+interface StatsParams {
+  resource: string
+  tag: string
+  limit?: number
+  start?: number
+  end?: number
+}
+
 export default {
   components: {
-    Line
+    LineChart: Line,
+    DatePick
   },
-  props: ['visible','resource','tag'],
+  props: {
+    visible: { type: Boolean, required: true },
+    resource: { type: String, required: true },
+    tag: { type: String, required: true },
+  },
+  emits: ['close'],
   data() {
     return {
+      theme: useTheme(),
       loading: false,
       loaded: false,
       alert: false,
-      intervalId: <any>0,
+      intervalId: <ReturnType<typeof setInterval> | 0>0,
+      autoRefresh: localStorage.getItem('statsAutoRefresh') === 'true',
+      // Sum of the loaded window, shown as chips above the chart (#1219)
+      totalUp: 0,
+      totalDown: 0,
       limit: 1,
+      rangeStart: 0,
+      rangeEnd: 0,
       periods: [
         { value: 1, title: i18n.global.n(1) + i18n.global.t('date.h')},
         { value: 6, title: i18n.global.n(6) + i18n.global.t('date.h')},
@@ -84,10 +254,8 @@ export default {
         { value: 240, title: i18n.global.n(10) + i18n.global.t('date.d')},
         { value: 480, title: i18n.global.n(20) + i18n.global.t('date.d')},
         { value: 720, title: i18n.global.n(30) + i18n.global.t('date.d')},
-        { value: 1440, title: i18n.global.n(60) + i18n.global.t('date.d')},
-        { value: 2160, title: i18n.global.n(90) + i18n.global.t('date.d')},
       ],
-      options: {
+      baseOptions: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: {
@@ -95,17 +263,14 @@ export default {
           mode: 'index',
         },
         elements: {
-          point: { pointStyle: 'crossRot' }
+          point: { pointStyle: 'circle', radius: 0, hitRadius: 10 },
+          line: { tension: 0.3, borderWidth: 2 },
         },
         plugins: {
           tooltip: {
             callbacks: {
-              text: (ctx:any) => {
-                const {axis = 'xy', intersect, mode} = ctx.chart.options.interaction
-                return 'Mode: ' + mode + ', axis: ' + axis + ', intersect: ' + intersect
-              },
-              footer: (items:any[]) => {
-                return HumanReadable.sizeFormat(items.reduce((acc, c) => acc + c.raw, 0))
+              footer: (items: { raw: number | null }[]) => {
+                return HumanReadable.sizeFormat(items.reduce((acc, c) => acc + (c.raw ?? 0), 0))
               }
             }
           }
@@ -117,43 +282,110 @@ export default {
             },
             beginAtZero: true,
             ticks: {
-              callback: function(label:any, index: number) {
-                return label == 0 ? 0 : HumanReadable.sizeFormat(label,0)
+              callback: function(label: string | number) {
+                return label == 0 ? 0 : HumanReadable.sizeFormat(Number(label),0)
               },
               count: 10
             }
           }
         }
       },
-      usage: ref(<any>{}),
+      usage: ref(<ChartData<'line'>>{}),
+    }
+  },
+  computed: {
+    options() {
+      const onSurface = this.theme.current.colors['on-surface']
+      const dark = this.theme.current.dark
+      const text = onSurface
+      const gridY = dark ? '#333333' : '#88888850'
+      const gridX = dark ? '#333333' : '#88888850'
+      return {
+        ...this.baseOptions,
+        plugins: {
+          ...this.baseOptions.plugins,
+          legend: { labels: { color: text } },
+        },
+        scales: {
+          y: {
+            ...this.baseOptions.scales.y,
+            grid: { color: gridY },
+            ticks: { ...this.baseOptions.scales.y.ticks, color: text },
+          },
+          x: {
+            grid: { color: gridX },
+            ticks: { color: text },
+          },
+        },
+      }
+    },
+  },
+  watch: {
+    visible(v) {
+      if (v) {
+        this.limit = 1
+        this.rangeStart = 0
+        this.rangeEnd = 0
+        this.loadData()
+        if (this.autoRefresh) this.startAutoRefresh()
+      } else {
+        this.loaded = false
+        this.alert = false
+        this.usage.labels = []
+        if (this.usage.datasets) {
+          this.usage.datasets[0].data = []
+          this.usage.datasets[1].data = []
+        }
+        this.stopAutoRefresh()
+      }
+    },
+    autoRefresh(v) {
+      localStorage.setItem('statsAutoRefresh', v ? 'true' : 'false')
+      // Live refresh only makes sense on presets, not a fixed custom range
+      if (v && this.limit !== 0) this.startAutoRefresh()
+      else this.stopAutoRefresh()
     }
   },
   methods: {
     async loadData() {
       this.loading = true
-      const data = await HttpUtils.get('api/stats', { resource: this.resource, tag: this.tag, limit: this.limit })
-      if (data.success && data.obj) {
-        const obj = <any[]>data.obj
-        const l = String(i18n.global.locale) == 'fa' ? "fa-IR" : "en-US"
-        const oneStep = this.limit * 3600 * 1000 / 360 // Each 10 sec
-        const now = new Date().getTime()
-        const steps = <number[]>[]
-        for (let i = 360; i >= 0; i--) {
-          steps.push(now - (oneStep * i))
+      let params: StatsParams = { resource: this.resource, tag: this.tag }
+      let span = this.limit
+      if (this.limit === 0) {
+        if (!this.rangeStart || !this.rangeEnd || this.rangeEnd <= this.rangeStart) {
+          this.alert = true
+          this.loaded = false
+          this.loading = false
+          return
         }
+        params.start = this.rangeStart
+        params.end = this.rangeEnd
+        span = Math.max(1, Math.round((this.rangeEnd - this.rangeStart) / 3600))
+      } else {
+        params.limit = this.limit
+      }
+      const data = await HttpUtils.get<StatsResponse>('api/stats', params)
+      if (data.success && data.obj.stats) {
+        const {stats, bucketSpan, startTime} = data.obj
+        const count = data.obj.numBuckets ?? 360
+        const l = String(i18n.global.locale) == 'fa' ? "fa-IR" : "en-US"
         const labels = <string[]>[]
-        const uplinkData = <number[]>[]
-        const downlinkData = <number[]>[]
-        for (let i = 1; i<360; i++) {
-          labels.push(this.genLable(steps[i],l))
-          let upSum:number
-          let downSum:number
-          const upTraffics = obj.filter(o => o.direction && o.dateTime*1000 < steps[i] && o.dateTime*1000 > steps[i-1]).map((o:any) => o.traffic)
-          upSum = upTraffics.length>0 ? upTraffics.reduce(u => u) : null
-          const downTraffics = obj.filter(o => !o.direction && o.dateTime*1000 < steps[i] && o.dateTime*1000 > steps[i-1]).map((o:any) => o.traffic)
-          downSum = downTraffics.length>0 ? downTraffics.reduce(d => d) : null
-          uplinkData.push(upSum)
-          downlinkData.push(downSum)
+        const uplinkData = <(number|null)[]>[]
+        const downlinkData = <(number|null)[]>[]
+        this.totalUp = 0
+        this.totalDown = 0
+        for (let i = 0; i<count; i++) {
+          const step = startTime + (i*bucketSpan)
+          labels.push(this.genLable(step*1000,l,span))
+          if (!stats[i]) {
+            uplinkData.push(null)
+            downlinkData.push(null)
+          } else {
+            uplinkData.push(stats[i][0])
+            downlinkData.push(stats[i][1])
+            this.totalUp += stats[i][0] ?? 0
+            this.totalDown += stats[i][1] ?? 0
+          }
         }
         this.usage = {
           labels: labels,
@@ -182,37 +414,52 @@ export default {
       }
       this.loading = false
     },
-    genLable(step:number, locale: string) {
+    startAutoRefresh() {
+      if (!this.intervalId) {
+        this.intervalId = setInterval(() => { this.loadData() }, 10000)
+      }
+    },
+    stopAutoRefresh() {
+      if (this.intervalId) {
+        clearInterval(this.intervalId)
+        this.intervalId = 0
+      }
+    },
+    selectPreset(v:number) {
+      if (v === 0) {
+        // Custom range mode: default to the last 24h, never live-refresh
+        if (!this.rangeStart || !this.rangeEnd) {
+          const now = Math.floor(Date.now() / 1000)
+          this.rangeEnd = now
+          this.rangeStart = now - 86400
+        }
+        this.stopAutoRefresh()
+      } else if (this.autoRefresh) {
+        // Back to a preset: resume live mode only when the user opted in
+        this.startAutoRefresh()
+      }
+      this.loadData()
+    },
+    setRangeStart(v:number) {
+      this.rangeStart = v
+      this.loadData()
+    },
+    setRangeEnd(v:number) {
+      this.rangeEnd = v
+      this.loadData()
+    },
+    fmt(v: number) {
+      return HumanReadable.sizeFormat(v)
+    },
+    genLable(step:number, locale: string, limit: number) {
       return new Date(step).toLocaleString(locale,{
-        month: '2-digit',
-        day: '2-digit',
+        month: limit < 480 ? undefined : '2-digit',
+        day: limit < 24 ? undefined : '2-digit',
         hour: '2-digit',
         minute: '2-digit',
         hour12: false,
       })
     },
-  },
-  watch: {
-    visible(v) {
-      if (v) {
-        this.limit = 1
-        this.loadData()
-        this.intervalId = setInterval(() => {
-          this.loadData()
-        }, 10000)
-      } else {
-        this.loaded = false
-        this.alert = false
-        this.usage.labels = []
-        if (this.usage.datasets) {
-          this.usage.datasets[0].data = []
-          this.usage.datasets[1].data = []
-        }
-        if (this.intervalId && this.intervalId != 0) {
-          clearInterval(this.intervalId)
-        }
-      }
-    }
   }
 }
 </script>

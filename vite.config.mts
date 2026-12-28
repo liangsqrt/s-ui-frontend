@@ -31,10 +31,10 @@ export default defineConfig({
   build: {
     manifest: false,
     outDir: 'dist',
-    chunkSizeWarningLimit: 2000,
+    chunkSizeWarningLimit: 2500,
     rollupOptions: {
       output: {
-        inlineDynamicImports: true,
+        codeSplitting: false,
         entryFileNames: getUniqueFileName('assets/[name].js'),
         chunkFileNames: getUniqueFileName('assets/[name].js'),
         assetFileNames: (assetInfo) => {
@@ -46,6 +46,9 @@ export default defineConfig({
     }
   },
   define: { 'process.env': {} },
+  optimizeDeps: {
+    exclude: ['vue-i18n'],
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
@@ -57,7 +60,7 @@ export default defineConfig({
     proxy: {
       '/app/api': {
         target: 'http://localhost:2095',
-        changeOrigin: true,
+        changeOrigin: false,
       },
     },
   }

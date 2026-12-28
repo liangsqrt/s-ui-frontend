@@ -1,6 +1,8 @@
+import { HttpClientRef } from './httpClient'
+
 interface generalRule {
   invert: boolean
-  action: 'route' | 'route-options' | 'reject' | 'hijack-dns' | 'sniff' | 'resolve'
+  action: 'route' | 'route-options' | 'reject' | 'hijack-dns' | 'sniff' | 'resolve' | 'bypass'
   outbound?: string
   override_address?: string
   override_port?: number
@@ -29,7 +31,19 @@ export const actionKeys = [
   'sniffer',
   'timeout',
   'strategy',
-  'server'
+  'server',
+  'tls_fragment',
+  'tls_fragment_fallback_delay',
+  'tls_record_fragment',
+  'tls_spoof',
+  'tls_spoof_method',
+  'disable_cache',
+  'disable_optimistic_cache',
+  'rewrite_ttl',
+  'client_subnet',
+  // these have no input in the form
+  'network_strategy',
+  'fallback_delay',
 ]
 export interface logicalRule extends generalRule {
   type: 'logical' | 'simple'
@@ -64,7 +78,16 @@ export interface rule extends generalRule {
   clash_mode?: string
   rule_set?: string[]
   rule_set_ip_cidr_match_source?: boolean
+  preferred_by?: string[]
+  interface_address?: string[]
+  network_interface_address?: string[]
+  default_interface_address?: string[]
 }
+
+// Transport used to download a remote rule-set. Replaces the download_detour
+// option deprecated in sing-box 1.14. Leaving it out downloads over the
+// default outbound, which is what a detour to a plain direct outbound meant.
+export type { HttpClientRef } from './httpClient'
 
 export interface ruleset {
   type: 'local' | 'remote'
@@ -72,6 +95,18 @@ export interface ruleset {
   format: 'source' | 'binary'
   path?: string
   url?: string
-  download_detour?: string
+  http_client?: HttpClientRef
   update_interval?: string
+}
+// A rule as the panel stores it: a route rule or a DNS rule, with the name the
+// operator gave it. The name never reaches sing-box.
+export interface RuleRow<T = Record<string, unknown>> {
+  id: number
+  name: string
+  // A rule that is off stays in the list and is not given to sing-box.
+  enable: boolean
+  rule: T
+  // Identifies the content of the row. An edit sends it back, and is refused
+  // when somebody else changed the row meanwhile.
+  stamp: string
 }

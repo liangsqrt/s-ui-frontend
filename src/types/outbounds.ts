@@ -2,14 +2,18 @@ import { oTls } from "./tls"
 import { oMultiplex } from "./multiplex"
 import { Transport } from "./transport"
 import { Dial } from "./dial"
+import { QuicFields } from './httpClient'
+import type { Hysteria2Obfs } from './inbounds'
 
 export const OutTypes = {
   Direct: 'direct',
   SOCKS: 'socks',
   HTTP: 'http',
   Shadowsocks: 'shadowsocks',
+  Snell: 'snell',
   VMess: 'vmess',
   Trojan: 'trojan',
+  Naive: 'naive',
   Hysteria: 'hysteria',
   VLESS: 'vless',
   ShadowTLS: 'shadowtls',
@@ -20,6 +24,7 @@ export const OutTypes = {
   SSH: 'ssh',
   Selector: 'selector',
   URLTest: 'urltest',
+  Bridge: 'bridge',
 }
 
 type OutType = typeof OutTypes[keyof typeof OutTypes]
@@ -66,6 +71,19 @@ export interface HTTP extends OutboundBasics, Dial {
   tls?: oTls
 }
 
+// Snell picks its extra options from the version: v4 carries obfs, v6 a mode.
+export interface Snell extends OutboundBasics, Dial {
+  server: string
+  server_port: number
+  version: 4 | 6
+  psk: string
+  userkey?: string
+  obfs_mode?: 'none' | 'http' | 'tls'
+  obfs_host?: string
+  mode?: 'default' | 'unshaped' | 'unsafe-raw'
+  reuse?: boolean
+}
+
 export interface Shadowsocks extends OutboundBasics, Dial {
   server: string
   server_port: number
@@ -77,6 +95,8 @@ export interface Shadowsocks extends OutboundBasics, Dial {
     version?: number
   }
   multiplex?: oMultiplex
+  plugin?: string
+  plugin_opts?: string
 }
 
 export interface VMESS extends OutboundBasics, Dial {
@@ -104,16 +124,30 @@ export interface Trojan extends OutboundBasics, Dial {
   transport?: Transport
 }
 
-export interface Hysteria extends OutboundBasics, Dial {
+export interface Naive extends OutboundBasics, Dial {
   server: string
   server_port: number
+  username?: string
+  password?: string
+  insecure_concurrency?: number
+  extra_headers?: { [key: string]: string }
+  udp_over_tcp?: false | { enabled?: boolean; version?: number }
+  quic?: boolean
+  quic_congestion_control?: "" | "bbr" | "bbr2" | "cubic" | "reno"
+  tls: oTls
+}
+
+// The QUIC fields replace hysteria's own recv_window_conn, recv_window and
+// disable_mtu_discovery, which sing-box still reads but has deprecated.
+export interface Hysteria extends OutboundBasics, Dial, QuicFields {
+  server: string
+  server_port: number
+  server_ports?: string[]
+  hop_interval?: string
   up_mbps: number
   down_mbps: number
   obfs?: string
   auth_str?: string
-  recv_window_conn?: number
-  recv_window?: number
-  disable_mtu_discovery?: boolean
   network?: "udp" | "tcp"
   tls: oTls
 }
@@ -138,7 +172,7 @@ export interface VLESS extends OutboundBasics, Dial {
   transport?: Transport
 }
 
-export interface TUIC extends OutboundBasics, Dial {
+export interface TUIC extends OutboundBasics, Dial, QuicFields {
   server: string
   server_port: number
   uuid: string
@@ -152,21 +186,35 @@ export interface TUIC extends OutboundBasics, Dial {
   tls: oTls
 }
 
-export interface Hysteria2 extends OutboundBasics, Dial {
+export interface Hysteria2 extends OutboundBasics, Dial, QuicFields {
   server: string
   server_port: number
   server_ports?: string[]
   hop_interval: string
   up_mbps?: number
   down_mbps?: number
-  obfs?: {
-    type?: "salamander"
-    password: string
-  }
+  obfs?: Hysteria2Obfs
   password?: string
   network?: "udp" | "tcp"
   tls: oTls
   brutal_debug?: boolean
+  realm?: Hysteria2Realm
+}
+
+// A hysteria realm rendezvous both sides register on. The server keeps a slot
+// under realm_id and clients find it there; the token must match one of the
+// realm service's users.
+export interface Hysteria2Realm {
+  server_url: string
+  token?: string
+  realm_id: string
+  stun_servers: string[]
+  ip_version?: 0 | 4 | 6
+  port_mapping?: {
+    enabled?: boolean
+    timeout?: string
+    lifetime?: string
+  }
 }
 
 export interface AnyTls extends OutboundBasics, Dial {
@@ -220,7 +268,15 @@ export interface URLTest extends OutboundBasics {
 type InterfaceMap = {
   [Key in keyof typeof OutTypes]: {
     type: string
-    [otherProperties: string]: any // You can add other properties as needed
+  // NOTE: deliberate `any`, and the one piece of type debt left in this file.
+  // The per-protocol interfaces declared above are NOT wired into this map, so
+  // every Outbound collapses to an open bag. Closing it is a design change, not a
+  // rename: switching the index signature to `unknown` costs ~51 errors across
+  // 13 consumer files, and declaring the shared fields costs more, because the
+  // defaults table below holds partial objects. Wire the interfaces in and give
+  // the defaults a Partial type to fix this properly.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    [otherProperties: string]: any
   }
 }
 
@@ -230,11 +286,14 @@ export type Outbound = InterfaceMap[keyof InterfaceMap]
 // Create defaultValues object dynamically
 const defaultValues: Record<OutType, Outbound> = {
   direct: { type: OutTypes.Direct },
+  bridge: { type: OutTypes.Bridge },
   socks: { type: OutTypes.SOCKS, version: "5" },
   http: { type: OutTypes.HTTP, tls: {} },
   shadowsocks: { type: OutTypes.Shadowsocks, method: 'none', multiplex: {} },
-  vmess: { type: OutTypes.VMess, tls: {}, multiplex: {}, transport: {}, security: 'auto', global_padding: false },
+  snell: { type: OutTypes.Snell, version: 6, psk: '' },
+  vmess: { type: OutTypes.VMess, tls: {}, multiplex: {}, transport: {}, security: 'auto' },
   trojan: { type: OutTypes.Trojan, tls: {}, multiplex: {}, transport: {} },
+  naive: { type: OutTypes.Naive, tls: { enabled: true } },
   hysteria: { type: OutTypes.Hysteria, up_mbps: 100, down_mbps: 100, tls: { enabled: true } },
   shadowtls: { type: OutTypes.ShadowTLS, version: 3, tls: { enabled: true } },
   vless: { type: OutTypes.VLESS, tls: {}, multiplex: {}, transport: {} },
@@ -248,6 +307,10 @@ const defaultValues: Record<OutType, Outbound> = {
 }
 
 export function createOutbound<T extends Outbound>(type: string,json?: Partial<T>): Outbound {
-  const defaultObject: Outbound = { ...defaultValues[type], ...(json || {}) }
+  // structuredClone, not a spread: the defaults table is module state, and a
+  // spread copies only the top level, so every instance would share the nested
+  // objects and arrays inside it. Editing one form then leaked into the table
+  // and into every object created afterwards.
+  const defaultObject: Outbound = { ...structuredClone(defaultValues[type]), ...(json || {}) }
   return defaultObject
 }

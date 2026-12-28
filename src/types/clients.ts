@@ -19,6 +19,15 @@ export interface Client {
   down: number
   desc: string
   group: string
+  remark?: string
+  delayStart?: boolean
+  autoReset?: boolean
+  resetDays?: number
+  nextReset?: number
+  totalUp?: number
+  totalDown?: number
+  createdAt?: number
+  onlineAt?: number
 }
 
 const defaultClient: Client = {
@@ -33,23 +42,34 @@ const defaultClient: Client = {
   down: 0,
   desc: "",
   group: "",
+  remark: "",
+  delayStart: false,
+  autoReset: false,
+  resetDays: 0,
+  nextReset: 0,
+  totalUp: 0,
+  totalDown: 0,
+  createdAt: 0,
+  onlineAt: 0,
 }
 
+// Per-protocol client credentials, keyed by protocol. Which fields a protocol
+// carries beyond the name varies, so the rest stays unknown until read.
 type Config = {
   [key: string]: {
     name?: string
     username?: string
-    [key: string]: any
+    [key: string]: unknown
   }
 }
 
 export function updateConfigs(configs: Config, newUserName: string): Config {
   for (const key in configs) {
-    if (configs.hasOwnProperty(key)) {
+    if (Object.hasOwn(configs, key)) {
       const config = configs[key]
-      if (config.hasOwnProperty("name")) {
+      if (Object.hasOwn(config, "name")) {
         config.name = newUserName
-      } else if (config.hasOwnProperty("username")) {
+      } else if (Object.hasOwn(config, "username")) {
         config.username = newUserName
       }
     }
@@ -81,6 +101,9 @@ export function shuffleConfigs(configs: Config, key?: string) {
         break
       case "hysteria":
         configs[k].auth_str = RandomUtil.randomSeq(10)
+        break
+      case "snell":
+        configs[k].userkey = RandomUtil.randomSeq(32)
         break
       case "tuic":
         configs[k].password = RandomUtil.randomSeq(10)
@@ -150,6 +173,10 @@ export function randomConfigs(user: string): Config {
       name: user,
       auth_str: mixedPassword,
     },
+    snell: {
+      name: user,
+      userkey: RandomUtil.randomSeq(32),
+    },
     tuic: {
       name: user,
       uuid: uuid,
@@ -163,8 +190,9 @@ export function randomConfigs(user: string): Config {
 }
 
 export function createClient<T extends Client>(json?: Partial<T>): Client {
-  defaultClient.name = RandomUtil.randomSeq(8)
-  const defaultObject: Client = { ...defaultClient, ...(json || {}) }
+  // structuredClone, and a local name rather than writing one onto the shared
+  // default: both would otherwise leak into every client created afterwards.
+  const defaultObject: Client = { ...structuredClone(defaultClient), name: RandomUtil.randomSeq(8), ...(json || {}) }
 
   // Add missing config
   defaultObject.config = { ...randomConfigs(defaultObject.name), ...defaultObject.config }

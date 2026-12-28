@@ -17,7 +17,7 @@ import { createVuetify } from 'vuetify'
 // https://vuetifyjs.com/en/introduction/why-vuetify/#feature-guides
 export default createVuetify({
   defaults: {
-    VRow: { dense: true }, // Apply dense to v-row as default
+    VRow: { density: 'compact' },
     VTextField: {
       variant: 'solo-filled',
     },
@@ -36,14 +36,13 @@ export default createVuetify({
     themes: {
       light: {
         colors: {
-          error: '#FF5252',
+          error: colors.red.accent2,
           background: colors.grey.lighten4,
         },
       },
       dark: {
         colors: {
-          primary: colors.blue.darken4,
-          error: colors.red.accent3,
+          error: colors.red.accent2,
         },
       },
     },

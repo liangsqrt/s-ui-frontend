@@ -158,7 +158,7 @@ const addProxy = () => {
   })
 }
 
-const removeProxy = (index: number) => {
+const removeProxy = (index: any) => {
   props.data.proxies.splice(index, 1)
 }
 </script>

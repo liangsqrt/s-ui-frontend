@@ -8,8 +8,8 @@
     <v-progress-circular
       indeterminate
       size="64"
-    ></v-progress-circular>
-    <br />
+    />
+    <br>
     {{ $t('loading') }}
   </v-overlay>
   <Message />
@@ -30,5 +30,10 @@ document.title = "S-UI " + document.location.hostname
 .v-overlay .v-list-item,
 .v-field__input {
   direction: ltr;
+}
+
+/* All fields of the row are switched off in the options menu. */
+.v-row:empty {
+  display: none;
 }
 </style>

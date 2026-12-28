@@ -2,6 +2,7 @@ import { Inbound } from './inbounds'
 import { Outbound } from './outbounds'
 import { Dns } from './dns'
 import { Dial } from './dial'
+import { HttpClient, HttpClientRef } from './httpClient'
 
 interface Log {
   disabled?: boolean
@@ -17,46 +18,18 @@ export interface Ntp extends Dial{
   interval?: string
 }
 
+// The route section of the base config. Its rules are stored apart, one row
+// each, and the panel keeps them in Data().rules.
 interface Route {
-  rules: RouteRule[] | RouteRuleLogical[]
   rule_set: RouteRuleSet[]
   final?: string,
   auto_detect_interface?: boolean
   default_interface?: string
   default_mark?: number
   default_domain_resolver: string
-}
-
-interface RouteRule       {
-  inbound?: string[] | string
-  ip_version?: 4 | 6,
-  network?: "tcp" | "udp"
-  auth_user?: string[]
-  protocol?: string[] | string
-  domain?: string[] | string
-  domain_suffix?: string[] | string
-  domain_keyword?: string[] | string
-  domain_regex?: string[] | string
-  source_ip_cidr?: string[] | string
-  source_ip_is_private?: boolean
-  ip_cidr?: string[] | string
-  ip_is_private?: boolean
-  source_port?: number[] | number
-  source_port_range?: string[] | string
-  port?: number[] | number
-  port_range?: string[] | string
-  clash_mode?: string
-  rule_set?: string[] | string
-  invert?: boolean
-  outbound: string
-}
-
-interface RouteRuleLogical {
-  type: "logical"
-  mode: "and" | "or"
-  rules: RouteRule[]
-  invert?: boolean
-  outbound: string
+  // Tag of a shared client in http_clients, used by remote rule-sets that
+  // name none of their own.
+  default_http_client?: string
 }
 
 interface RouteRuleSet {
@@ -65,7 +38,7 @@ interface RouteRuleSet {
   format: string
   path?: string
   url?: string
-  download_detour?: string
+  http_client?: HttpClientRef
   update_interval?: string
 }
 
@@ -73,6 +46,13 @@ interface Experimental {
   cache_file?: CacheFile
   clash_api?: ClashApi
   v2ray_api?: V2rayApi
+  debug?: Debug
+}
+
+interface Debug {
+  listen?: string
+  gc_percent?: number
+  memory_limit?: string
 }
 
 interface CacheFile {
@@ -80,6 +60,7 @@ interface CacheFile {
   path?: string
   cache_id?: string
   store_fakeip?: boolean
+  store_dns?: boolean
 }
 
 interface V2rayApi {
@@ -109,6 +90,9 @@ export interface Config {
   log: Log
   dns: Dns
   ntp?: Ntp
+  // Shared HTTP clients, referenced by tag wherever sing-box downloads
+  // something: remote rule-sets, the API dashboard, certificate providers.
+  http_clients?: HttpClient[]
   inbounds: Inbound[]
   outbounds: Outbound[]
   route: Route
