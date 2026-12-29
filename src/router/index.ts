@@ -56,6 +56,11 @@ const routes = [
         component: () => import('@/views/Tls.vue'),
       },
       {
+        path: '/sni',
+        name: 'pages.sni',
+        component: () => import('@/views/SniRoutes.vue'),
+      },
+      {
         path: '/basics',
         name: 'pages.basics',
         component: () => import('@/views/Basics.vue'),
